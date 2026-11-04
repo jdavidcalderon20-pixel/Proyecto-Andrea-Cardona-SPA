@@ -81,7 +81,15 @@ const Appointments = () => {
         getAllDocuments('empleados')
       ]);
       
-      setAppointments(apptsData);
+      const cleanAppts = apptsData.map(a => {
+        if (a.status === 'Confirmada - Pago Presencial') {
+          updateDocument('citas', a.id, { status: 'Pendiente' }).catch(err => console.warn('Could not auto-heal appointment status:', err));
+          return { ...a, status: 'Pendiente' };
+        }
+        return { ...a, status: a.status || 'Pendiente' };
+      });
+
+      setAppointments(cleanAppts);
       setClients(clientsData);
       setServices(servicesData);
       // Filter out inactive staff
@@ -144,7 +152,11 @@ const Appointments = () => {
 
   const openEditModal = async (appt) => {
     // Resolve client contact info through multiple fallbacks
-    let enrichedAppt = { ...appt, notifyEmail: false, notifyWhatsApp: false };
+    let currentStatus = appt.status;
+    if (currentStatus === 'Confirmada - Pago Presencial' || !currentStatus) {
+      currentStatus = 'Pendiente';
+    }
+    let enrichedAppt = { ...appt, status: currentStatus, notifyEmail: false, notifyWhatsApp: false };
     let resolvedEmail = '';
     let resolvedPhone = '';
     
@@ -203,6 +215,9 @@ const Appointments = () => {
       };
 
       const dataToSave = { ...finalData };
+      if (dataToSave.status === 'Confirmada - Pago Presencial') {
+        dataToSave.status = 'Pendiente';
+      }
       delete dataToSave.notifyEmail;
       delete dataToSave.notifyWhatsApp;
 

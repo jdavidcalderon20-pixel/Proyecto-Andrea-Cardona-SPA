@@ -366,7 +366,7 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
         type: isCart ? 'productos' : selectedItem?.type,
         receiptUrl,
         status: isService
-          ? (isPresencial ? 'Confirmada - Pago Presencial' : 'Pendiente de Verificación')
+          ? (isPresencial ? 'Pendiente' : 'Pendiente de Verificación')
           : productStatus,
         paymentMethod: isPresencial ? 'Presencial' : 'Nequi',
         createdAt: serverTimestamp(),
