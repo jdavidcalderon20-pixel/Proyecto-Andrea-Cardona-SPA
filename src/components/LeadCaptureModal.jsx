@@ -1,8 +1,26 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { X, Loader2, Send } from 'lucide-react';
+import LegalDocumentModal from './LegalDocumentModal';
 
-const LeadCaptureModal = ({ isOpen, onClose, onSubmit, leadData, setLeadData, isSubmitting, courseName }) => {
-  if (!isOpen) return null;
+const LeadCaptureModalContent = ({ onClose, onSubmit, leadData, setLeadData, isSubmitting, courseName }) => {
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [acceptPrivacy, setAcceptPrivacy] = useState(false);
+  const [activeLegalDoc, setActiveLegalDoc] = useState(null);
+
+  const darkOlive = '#4A5D23';
+
+  const handleFormSubmit = (e) => {
+    e.preventDefault();
+    if (!acceptTerms) {
+      window.M?.toast({ html: 'Debes aceptar los Términos y Condiciones y la Política de Reembolsos', classes: 'red rounded' });
+      return;
+    }
+    if (!acceptPrivacy) {
+      window.M?.toast({ html: 'Debes aceptar la Política de Privacidad y el tratamiento de datos', classes: 'red rounded' });
+      return;
+    }
+    onSubmit(e);
+  };
 
   const olive = '#C5A059';
   const slate = '#1A1A1A';
@@ -99,7 +117,7 @@ const LeadCaptureModal = ({ isOpen, onClose, onSubmit, leadData, setLeadData, is
             </p>
           </div>
 
-          <form onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <form onSubmit={handleFormSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div>
               <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: slate, marginBottom: '6px' }}>Nombre Completo</label>
               <input 
@@ -164,6 +182,44 @@ const LeadCaptureModal = ({ isOpen, onClose, onSubmit, leadData, setLeadData, is
               />
             </div>
 
+            {/* Dos casillas obligatorias independientes */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer', padding: '10px 12px', borderRadius: '10px', backgroundColor: '#f8fafc', border: acceptTerms ? '1px solid #cbd5e1' : '1px solid #fed7aa' }}>
+                <input
+                  type="checkbox"
+                  checked={acceptTerms}
+                  onChange={(e) => setAcceptTerms(e.target.checked)}
+                  style={{ marginTop: '2px', width: '16px', height: '16px', accentColor: darkOlive, cursor: 'pointer', flexShrink: 0 }}
+                />
+                <span style={{ fontSize: '0.78rem', color: '#334155', lineHeight: 1.4 }}>
+                  Acepto los{' '}
+                  <a href="/terminos" onClick={(e) => { e.preventDefault(); setActiveLegalDoc('terminos'); }} style={{ color: darkOlive, fontWeight: 700, textDecoration: 'underline' }}>
+                    Términos y Condiciones
+                  </a>{' '}
+                  y la{' '}
+                  <a href="/reembolsos" onClick={(e) => { e.preventDefault(); setActiveLegalDoc('reembolso'); }} style={{ color: darkOlive, fontWeight: 700, textDecoration: 'underline' }}>
+                    Política de Reembolsos
+                  </a>.
+                </span>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer', padding: '10px 12px', borderRadius: '10px', backgroundColor: '#f8fafc', border: acceptPrivacy ? '1px solid #cbd5e1' : '1px solid #fed7aa' }}>
+                <input
+                  type="checkbox"
+                  checked={acceptPrivacy}
+                  onChange={(e) => setAcceptPrivacy(e.target.checked)}
+                  style={{ marginTop: '2px', width: '16px', height: '16px', accentColor: darkOlive, cursor: 'pointer', flexShrink: 0 }}
+                />
+                <span style={{ fontSize: '0.78rem', color: '#334155', lineHeight: 1.4 }}>
+                  Acepto la{' '}
+                  <a href="/privacidad" onClick={(e) => { e.preventDefault(); setActiveLegalDoc('privacidad'); }} style={{ color: darkOlive, fontWeight: 700, textDecoration: 'underline' }}>
+                    Política de Privacidad
+                  </a>{' '}
+                  y autorizo el tratamiento de mis datos (Ley 1581 de 2012) para contactarme por WhatsApp/correo sobre este curso.
+                </span>
+              </label>
+            </div>
+
             <div style={{ display: 'flex', gap: '10px', marginTop: '5px' }}>
               <button 
                 type="button"
@@ -221,16 +277,31 @@ const LeadCaptureModal = ({ isOpen, onClose, onSubmit, leadData, setLeadData, is
           </form>
 
           <p style={{ textAlign: 'center', fontSize: '0.7rem', color: lightSlate, marginTop: '15px' }}>
-            Al enviar, aceptas ser contactado para recibir información educativa.
+            Tus aceptaciones quedan registradas de forma segura conforme a la Ley 1581 de 2012 y Ley 527 de 1999.
           </p>
         </div>
       </div>
+      <LegalDocumentModal
+        docKey={activeLegalDoc}
+        onClose={() => setActiveLegalDoc(null)}
+        acceptLabel={activeLegalDoc === 'privacidad' ? 'Acepto Política de Privacidad' : 'Acepto Términos y Reembolsos'}
+        onAccept={() => {
+          if (activeLegalDoc === 'privacidad') setAcceptPrivacy(true);
+          else setAcceptTerms(true);
+          setActiveLegalDoc(null);
+        }}
+      />
       <style dangerouslySetInnerHTML={{__html: `
         @keyframes spin { from {transform: rotate(0deg);} to {transform: rotate(360deg);} }
         .animate-spin { animation: spin 1s linear infinite; }
       `}} />
     </div>
   );
+};
+
+const LeadCaptureModal = ({ isOpen, ...props }) => {
+  if (!isOpen) return null;
+  return <LeadCaptureModalContent {...props} />;
 };
 
 export default LeadCaptureModal;

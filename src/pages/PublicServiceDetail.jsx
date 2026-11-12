@@ -3,6 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import CheckoutModal from '../components/CheckoutModal';
+import PublicLegalFooter from '../components/PublicLegalFooter';
 import { ArrowLeft, Clock, Info, AlertCircle, Heart, Menu as MenuIcon, ChevronLeft, ShoppingBag, MessageCircle } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import spaLogo from '../assets/Logo.jpeg';
@@ -247,6 +248,8 @@ const PublicServiceDetail = () => {
       <a href="https://wa.me/573155217625?text=Hola,%20tengo%20una%20duda%20sobre%20este%20tratamiento." target="_blank" rel="noreferrer" style={{ position: 'fixed', bottom: '30px', right: '30px', backgroundColor: '#25D366', color: 'white', borderRadius: '50px', padding: '12px 20px', display: 'flex', alignItems: 'center', gap: '10px', textDecoration: 'none', boxShadow: '0 10px 25px rgba(37, 211, 102, 0.3)', zIndex: 1000, fontWeight: 500, fontSize: '0.95rem' }} className="hover-lift">
          <MessageCircle size={22} /> <span className="hide-on-small-only">¿Dudas? Escríbenos</span>
       </a>
+
+      <PublicLegalFooter />
 
       {checkoutOpen && (
         <CheckoutModal 

@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { doc, getDoc, onSnapshot, addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, collection, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db } from '../config/firebase';
+import { buildInlineLegalFields, buildLegalConsentAuditRecord } from '../services/legalConsentService';
+import { LEGAL_ROUTES } from '../data/legalDocuments';
 import LeadCaptureModal from '../components/LeadCaptureModal';
 import { 
   ChevronLeft, 
@@ -70,12 +72,24 @@ const PublicCourseDetail = () => {
     
     setIsSubmittingLead(true);
     try {
-      await addDoc(collection(db, 'leads_academia'), {
+      const leadRef = doc(collection(db, 'leads_academia'));
+      const batch = writeBatch(db);
+      batch.set(leadRef, {
         ...leadData,
         courseName: course?.name,
         createdAt: serverTimestamp(),
-        status: 'Pendiente'
+        status: 'Pendiente',
+        ...buildInlineLegalFields(),
       });
+      batch.set(doc(collection(db, 'consentimientos_legales')), buildLegalConsentAuditRecord({
+        clientName: leadData.name,
+        clientEmail: leadData.email,
+        clientPhone: leadData.phone,
+        source: 'Academia Web - Detalle Curso',
+        referenceCollection: 'leads_academia',
+        referenceId: leadRef.id,
+      }));
+      await batch.commit();
       
       const message = `Hola Andrea! Mi nombre es ${leadData.name}. Estoy interesado en inscribirme en el curso: *${course?.name}*. ¿Podrías darme más información? Mis datos: ${leadData.email}, ${leadData.phone}`;
       const encodedMessage = encodeURIComponent(message);
@@ -439,6 +453,13 @@ const PublicCourseDetail = () => {
             <p style={{ color: 'rgba(255,255,255,0.6)', maxWidth: '600px', margin: '0 auto 40px auto', lineHeight: 1.8 }}>
                Formando profesionales de la belleza con una visión orgánica y científica. Tu camino hacia la excelencia comienza aquí.
             </p>
+            <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: '18px', marginBottom: '25px', fontSize: '0.85rem' }}>
+               <Link to={LEGAL_ROUTES.terminos} style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none' }}>Términos y Condiciones</Link>
+               <Link to={LEGAL_ROUTES.privacidad} style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none' }}>Política de Privacidad</Link>
+               <Link to={LEGAL_ROUTES.reembolso} style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none' }}>Reembolsos y Retracto</Link>
+               <Link to={LEGAL_ROUTES.cookies} style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none' }}>Política de Cookies</Link>
+               <a href="https://www.sic.gov.co" target="_blank" rel="noreferrer" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'underline' }}>SIC Colombia</a>
+            </div>
             <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '30px', color: 'rgba(255,255,255,0.4)', fontSize: '0.8rem' }}>
                © {new Date().getFullYear()} {config?.spaName?.toUpperCase() || 'ANDREA CARDONA SPA'} • ACADEMIA DE BIENESTAR
             </div>

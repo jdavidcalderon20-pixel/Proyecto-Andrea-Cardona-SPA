@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { collection, onSnapshot, doc, addDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, onSnapshot, doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db } from '../config/firebase';
+import { buildInlineLegalFields, buildLegalConsentAuditRecord } from '../services/legalConsentService';
+import { LEGAL_ROUTES } from '../data/legalDocuments';
 import CheckoutModal from '../components/CheckoutModal';
 import LeadCaptureModal from '../components/LeadCaptureModal';
 import { ShoppingBag, MessageCircle, Menu as MenuIcon, ArrowRight, Image as ImageIcon, Mail, Phone, Clock, ShieldCheck, X, Loader2 } from 'lucide-react';
@@ -20,7 +22,6 @@ const Landing = () => {
   const [cartOpen, setCartOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [legalModal, setLegalModal] = useState({ open: false, title: '', content: '' });
   const [scrolled, setScrolled] = useState(false);
   const [activeServiceCat, setActiveServiceCat] = useState('Todos');
   const [activeProductCat, setActiveProductCat] = useState('Todos');
@@ -135,12 +136,24 @@ const Landing = () => {
     
     setIsSubmittingLead(true);
     try {
-      await addDoc(collection(db, 'leads_academia'), {
+      const leadRef = doc(collection(db, 'leads_academia'));
+      const batch = writeBatch(db);
+      batch.set(leadRef, {
         ...leadData,
         courseName: selectedCourse?.name,
         createdAt: serverTimestamp(),
-        status: 'Pendiente'
+        status: 'Pendiente',
+        ...buildInlineLegalFields(),
       });
+      batch.set(doc(collection(db, 'consentimientos_legales')), buildLegalConsentAuditRecord({
+        clientName: leadData.name,
+        clientEmail: leadData.email,
+        clientPhone: leadData.phone,
+        source: 'Academia Web - Landing',
+        referenceCollection: 'leads_academia',
+        referenceId: leadRef.id,
+      }));
+      await batch.commit();
       
       const message = `Hola Andrea! Mi nombre es ${leadData.name}. Estoy interesado en inscribirme en el curso: *${selectedCourse?.name}*. ¿Podrías darme más información? Mis datos: ${leadData.email}, ${leadData.phone}`;
       const encodedMessage = encodeURIComponent(message);
@@ -1071,8 +1084,11 @@ const Landing = () => {
           <div>
              <h5 style={{ fontSize: '0.9rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '2px', marginBottom: '20px' }}>Legal</h5>
              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <button onClick={() => setLegalModal({ open: true, title: 'Política de Privacidad', content: 'En Andrea Cardona SPA, la privacidad de nuestros clientes es prioridad. Los datos recolectados (nombre, teléfono, correo) se utilizan exclusivamente para la gestión de citas y pedidos de productos, garantizando su seguridad en nuestros servidores cifrados de Firebase.' })} style={{ background: 'none', border: 'none', color: lightSlate, fontSize: '0.9rem', textAlign: 'left', cursor: 'pointer', padding: 0 }}>Privacidad</button>
-                <button onClick={() => setLegalModal({ open: true, title: 'Términos y Condiciones', content: 'Todas las citas reservadas requieren puntualidad. En caso de cancelación, agradecemos notificar con 24 horas de antelación. Los productos físicos entregados cuentan con garantía por defectos de fábrica. Los resultados de los tratamientos pueden variar según el tipo de piel y el cuidado posterior recomendado.' })} style={{ background: 'none', border: 'none', color: lightSlate, fontSize: '0.9rem', textAlign: 'left', cursor: 'pointer', padding: 0 }}>Términos</button>
+                <Link to={LEGAL_ROUTES.terminos} style={{ color: lightSlate, fontSize: '0.9rem', textDecoration: 'none' }}>Términos y Condiciones</Link>
+                <Link to={LEGAL_ROUTES.privacidad} style={{ color: lightSlate, fontSize: '0.9rem', textDecoration: 'none' }}>Política de Privacidad</Link>
+                <Link to={LEGAL_ROUTES.reembolso} style={{ color: lightSlate, fontSize: '0.9rem', textDecoration: 'none' }}>Reembolsos y Retracto</Link>
+                <Link to={LEGAL_ROUTES.cookies} style={{ color: lightSlate, fontSize: '0.9rem', textDecoration: 'none' }}>Política de Cookies</Link>
+                <a href="https://www.sic.gov.co" target="_blank" rel="noreferrer" style={{ color: lightSlate, fontSize: '0.85rem', textDecoration: 'underline', marginTop: '4px' }}>Superintendencia de Industria y Comercio (SIC)</a>
              </div>
           </div>
         </div>
@@ -1083,20 +1099,6 @@ const Landing = () => {
           </div>
         </div>
       </footer>
-
-      {/* Legal Modal Content */}
-      {legalModal.open && (
-         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
-            <div style={{ backgroundColor: 'white', width: '100%', maxWidth: '500px', borderRadius: '20px', padding: '40px', position: 'relative' }}>
-               <button onClick={() => setLegalModal({ ...legalModal, open: false })} style={{ position: 'absolute', top: '20px', right: '20px', background: 'none', border: 'none', cursor: 'pointer' }}>
-                  <X size={24} color={lightSlate} />
-               </button>
-               <h3 style={{ fontFamily: '"Playfair Display", serif', fontSize: '1.8rem', color: olive, marginTop: 0 }}>{legalModal.title}</h3>
-               <p style={{ color: lightSlate, lineHeight: 1.7, fontSize: '1rem' }}>{legalModal.content}</p>
-               <button onClick={() => setLegalModal({ ...legalModal, open: false })} style={{ width: '100%', marginTop: '30px', backgroundColor: olive, color: 'white', border: 'none', borderRadius: '8px', padding: '15px', fontWeight: 600, cursor: 'pointer' }}>Entendido</button>
-            </div>
-         </div>
-      )}
 
       {/* Cart Floating Button */}
       {cartCount > 0 && (

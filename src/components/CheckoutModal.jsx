@@ -2,7 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { collection, addDoc, serverTimestamp, query, where, getDocs, doc, updateDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { uploadImage } from '../services/firebaseUtils';
-import { CheckCircle2, X, Check, Image as ImageIcon, Trash2, Plus, Minus, MessageCircle, ShieldCheck, Info, UserCheck } from 'lucide-react';
+import { buildInlineLegalFields, buildLegalConsentAuditRecord } from '../services/legalConsentService';
+import LegalDocumentModal from './LegalDocumentModal';
+import { CheckCircle2, X, Check, Image as ImageIcon, Trash2, Plus, Minus, MessageCircle, UserCheck } from 'lucide-react';
 import qrNequi from '../assets/qr_nequi.jpg';
 import emailjs from '@emailjs/browser';
 import logoBase64 from '../assets/logoBase64';
@@ -44,9 +46,10 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
   const [shippingAddress, setShippingAddress] = useState('');
   const [shippingRef, setShippingRef] = useState('');
 
-  // Habeas Data & Recurring Client State
-  const [acceptHabeasData, setAcceptHabeasData] = useState(false);
-  const [showHabeasModal, setShowHabeasModal] = useState(false);
+  // Legal Consent & Recurring Client State (dos casillas obligatorias independientes)
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [acceptPrivacy, setAcceptPrivacy] = useState(false);
+  const [activeLegalDoc, setActiveLegalDoc] = useState(null);
   const [isReturningClient, setIsReturningClient] = useState(false);
   
   const [availableTimes, setAvailableTimes] = useState([]);
@@ -83,7 +86,6 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
         if (data.shippingBarrio) setShippingBarrio(data.shippingBarrio);
         if (data.shippingAddress) setShippingAddress(data.shippingAddress);
         if (data.shippingRef) setShippingRef(data.shippingRef);
-        if (data.aceptaHabeasData) setAcceptHabeasData(true);
         setIsReturningClient(true);
       }
     } catch (e) {
@@ -99,7 +101,8 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
     setShippingBarrio('');
     setShippingAddress('');
     setShippingRef('');
-    setAcceptHabeasData(false);
+    setAcceptTerms(false);
+    setAcceptPrivacy(false);
     setIsReturningClient(false);
     try {
       localStorage.removeItem('andrea_spa_client');
@@ -231,8 +234,13 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
       return;
     }
     
-    if (checkoutStep === 1 && !acceptHabeasData) {
-      window.M?.toast({ html: 'Debes autorizar la Política de Tratamiento de Datos (Habeas Data) para continuar', classes: 'red rounded' });
+    if (checkoutStep === 1 && !acceptTerms) {
+      window.M?.toast({ html: 'Debes aceptar los Términos y Condiciones y la Política de Reembolsos para continuar', classes: 'red rounded' });
+      return;
+    }
+
+    if (checkoutStep === 1 && !acceptPrivacy) {
+      window.M?.toast({ html: 'Debes aceptar la Política de Privacidad y Tratamiento de Datos para continuar', classes: 'red rounded' });
       return;
     }
     
@@ -339,8 +347,7 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
           shippingCity: shippingCity.trim(),
           shippingBarrio: shippingBarrio.trim(),
           shippingAddress: shippingAddress.trim(),
-          shippingRef: shippingRef.trim(),
-          aceptaHabeasData: true
+          shippingRef: shippingRef.trim()
         }));
       } catch (cacheErr) {
         console.warn("No se pudo persistir cliente en localStorage", cacheErr);
@@ -402,8 +409,7 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
           : productStatus,
         paymentMethod: isPresencial ? 'Presencial' : 'Nequi',
         createdAt: serverTimestamp(),
-        aceptaHabeasData: true,
-        fechaAceptacionHabeasData: serverTimestamp(),
+        ...buildInlineLegalFields(),
         // Shipping address (products only)
         ...(!isService && {
           shippingCity: shippingCity.trim(),
@@ -441,20 +447,30 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
       }
 
       await registerClientIfNew();
+      const targetRef = doc(collection(db, collectionName));
+      const batch = writeBatch(db);
+      batch.set(targetRef, payload);
+
       if (isService) {
-        const citaRef = doc(collection(db, 'citas'));
-        const batch = writeBatch(db);
-        batch.set(citaRef, payload);
-        batch.set(doc(db, 'horarios_ocupados', citaRef.id), {
+        batch.set(doc(db, 'horarios_ocupados', targetRef.id), {
           date: reservationDate,
           time: reservationTime,
           status: payload.status,
           createdAt: serverTimestamp(),
         });
-        await batch.commit();
-      } else {
-        await addDoc(collection(db, collectionName), payload);
       }
+
+      const consentRef = doc(collection(db, 'consentimientos_legales'));
+      batch.set(consentRef, buildLegalConsentAuditRecord({
+        clientName,
+        clientEmail,
+        clientPhone,
+        source: isService ? 'Checkout Web - Cita' : 'Checkout Web - Pedido',
+        referenceCollection: collectionName,
+        referenceId: targetRef.id,
+      }));
+
+      await batch.commit();
 
       if (isService) {
         // Notificación interna a Andrea para Cita
@@ -860,58 +876,93 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
                 </div>
               )}
 
-              {/* Manejo de Datos y Consentimiento Habeas Data (Ley 1581 de 2012) */}
-              <div style={{
-                marginTop: '15px',
-                marginBottom: '15px',
-                padding: '12px 14px',
-                backgroundColor: '#f8fafc',
-                borderRadius: '12px',
-                border: acceptHabeasData ? '1px solid #cbd5e1' : '1px solid #fed7aa',
-                transition: 'border 0.2s'
-              }}>
-                <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer', margin: 0 }}>
-                  <input
-                    type="checkbox"
-                    checked={acceptHabeasData}
-                    onChange={(e) => setAcceptHabeasData(e.target.checked)}
-                    style={{
-                      marginTop: '3px',
-                      width: '18px',
-                      height: '18px',
-                      accentColor: darkOlive,
-                      cursor: 'pointer',
-                      flexShrink: 0
-                    }}
-                  />
-                  <div style={{ fontSize: '0.82rem', color: '#334155', lineHeight: '1.45' }}>
-                    <span>
-                      Autorizo el tratamiento de mis datos personales según la <strong>Ley 1581 de 2012</strong> (Habeas Data) para la gestión de mi reserva y el envío de novedades, recordatorios y ofertas de fidelización por WhatsApp y correo electrónico.{' '}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        setShowHabeasModal(true);
-                      }}
+              {/* Dos casillas obligatorias independientes: Términos/Reembolsos y Política de Privacidad */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '15px', marginBottom: '15px' }}>
+                <div style={{
+                  padding: '12px 14px',
+                  backgroundColor: '#f8fafc',
+                  borderRadius: '12px',
+                  border: acceptTerms ? '1px solid #cbd5e1' : '1px solid #fed7aa',
+                  transition: 'border 0.2s'
+                }}>
+                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer', margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={acceptTerms}
+                      onChange={(e) => setAcceptTerms(e.target.checked)}
                       style={{
-                        background: 'transparent',
-                        border: 'none',
-                        padding: 0,
-                        color: darkOlive,
-                        textDecoration: 'underline',
+                        marginTop: '3px',
+                        width: '18px',
+                        height: '18px',
+                        accentColor: darkOlive,
                         cursor: 'pointer',
-                        fontWeight: 700,
-                        fontSize: '0.82rem',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '3px'
+                        flexShrink: 0
                       }}
-                    >
-                      <Info size={13} /> Ver política de datos
-                    </button>
-                  </div>
-                </label>
+                    />
+                    <span style={{ fontSize: '0.82rem', color: '#334155', lineHeight: '1.45' }}>
+                      Acepto los{' '}
+                      <a
+                        href="/terminos"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setActiveLegalDoc('terminos');
+                        }}
+                        style={{ color: darkOlive, textDecoration: 'underline', fontWeight: 700 }}
+                      >
+                        Términos y Condiciones
+                      </a>{' '}
+                      y la{' '}
+                      <a
+                        href="/reembolsos"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setActiveLegalDoc('reembolso');
+                        }}
+                        style={{ color: darkOlive, textDecoration: 'underline', fontWeight: 700 }}
+                      >
+                        Política de Reembolsos y Retracto
+                      </a>.
+                    </span>
+                  </label>
+                </div>
+
+                <div style={{
+                  padding: '12px 14px',
+                  backgroundColor: '#f8fafc',
+                  borderRadius: '12px',
+                  border: acceptPrivacy ? '1px solid #cbd5e1' : '1px solid #fed7aa',
+                  transition: 'border 0.2s'
+                }}>
+                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer', margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={acceptPrivacy}
+                      onChange={(e) => setAcceptPrivacy(e.target.checked)}
+                      style={{
+                        marginTop: '3px',
+                        width: '18px',
+                        height: '18px',
+                        accentColor: darkOlive,
+                        cursor: 'pointer',
+                        flexShrink: 0
+                      }}
+                    />
+                    <span style={{ fontSize: '0.82rem', color: '#334155', lineHeight: '1.45' }}>
+                      Acepto la{' '}
+                      <a
+                        href="/privacidad"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setActiveLegalDoc('privacidad');
+                        }}
+                        style={{ color: darkOlive, textDecoration: 'underline', fontWeight: 700 }}
+                      >
+                        Política de Privacidad
+                      </a>{' '}
+                      y autorizo el tratamiento de mis datos personales según la <strong>Ley 1581 de 2012</strong> (Habeas Data) para gestionar mi solicitud y comunicaciones autorizadas.
+                    </span>
+                  </label>
+                </div>
               </div>
             </form>
           )}
@@ -1027,157 +1078,30 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
            )}
         </div>
 
-        {/* Modal Informativo Detallado de Política de Tratamiento de Datos (Ley 1581 de 2012) */}
-        {showHabeasModal && (
-          <div style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.75)',
-            backdropFilter: 'blur(4px)',
-            zIndex: 1200,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px'
-          }}>
-            <div style={{
-              backgroundColor: 'white',
-              borderRadius: '20px',
-              maxWidth: '520px',
-              width: '100%',
-              maxHeight: '85vh',
-              display: 'flex',
-              flexDirection: 'column',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
-              overflow: 'hidden',
-              animation: 'fadeIn 0.2s ease-out'
-            }}>
-              {/* Header de la política */}
-              <div style={{
-                padding: '18px 24px',
-                borderBottom: '1px solid #f1f5f9',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                backgroundColor: '#f8fafc'
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <div style={{
-                    width: '36px',
-                    height: '36px',
-                    borderRadius: '10px',
-                    backgroundColor: '#ecfdf5',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: darkOlive
-                  }}>
-                    <ShieldCheck size={20} />
-                  </div>
-                  <div>
-                    <h6 style={{ margin: 0, fontWeight: 700, color: '#0f172a', fontSize: '0.95rem' }}>
-                      Tratamiento de Datos Personales
-                    </h6>
-                    <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Habeas Data · Ley 1581 de 2012</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowHabeasModal(false)}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    cursor: 'pointer',
-                    color: '#94a3b8',
-                    padding: '6px',
-                    borderRadius: '8px',
-                    display: 'flex',
-                    alignItems: 'center'
-                  }}
-                >
-                  <X size={20} />
-                </button>
-              </div>
-
-              {/* Contenido legal comprensible */}
-              <div style={{
-                padding: '20px 24px',
-                overflowY: 'auto',
-                fontSize: '0.85rem',
-                color: '#475569',
-                lineHeight: '1.6'
-              }}>
-                <p style={{ marginTop: 0 }}>
-                  En cumplimiento de la <strong>Ley Estatutaria 1581 de 2012</strong> y el Decreto 1377 de 2013 de Colombia, <strong>Andrea Cardona SPA</strong> (Chinchiná, Caldas) le informa que como titular de los datos personales suministrados voluntariamente mediante esta plataforma web, estos serán tratados bajo estrictos principios de confidencialidad, seguridad y transparencia.
-                </p>
-
-                <div style={{ backgroundColor: '#f8fafc', padding: '12px 14px', borderRadius: '12px', border: '1px solid #e2e8f0', margin: '12px 0' }}>
-                  <h6 style={{ color: '#0f172a', fontWeight: 700, fontSize: '0.86rem', margin: '0 0 6px 0' }}>
-                    1. Finalidades Autorizadas del Tratamiento:
-                  </h6>
-                  <ul style={{ paddingLeft: '18px', margin: 0, fontSize: '0.82rem' }}>
-                    <li style={{ marginBottom: '4px' }}>Gestión, agendamiento, confirmación y recordatorio oportuno de sus citas o pedidos de productos.</li>
-                    <li style={{ marginBottom: '4px' }}>Vinculación y actualización unificada de su historial estético y ficha técnica sin duplicidad en la base de datos.</li>
-                    <li style={{ marginBottom: '4px' }}>Envío de avisos de estado, recordatorios de puntualidad y notas de cuidado por WhatsApp y correo electrónico.</li>
-                    <li>Comunicaciones de fidelización, promociones de temporada, beneficios de cumpleaños y novedades del spa.</li>
-                  </ul>
-                </div>
-
-                <div style={{ backgroundColor: '#fffbeb', padding: '12px 14px', borderRadius: '12px', border: '1px solid #fef3c7', margin: '12px 0' }}>
-                  <h6 style={{ color: '#92400e', fontWeight: 700, fontSize: '0.86rem', margin: '0 0 4px 0' }}>
-                    2. Compromiso de Cero Cesión a Terceros:
-                  </h6>
-                  <p style={{ margin: 0, fontSize: '0.82rem', color: '#78350f' }}>
-                    Sus datos de contacto jamás serán vendidos, transferidos ni compartidos con empresas externas o bases de datos comerciales de terceros.
-                  </p>
-                </div>
-
-                <div style={{ backgroundColor: '#f0fdf4', padding: '12px 14px', borderRadius: '12px', border: '1px solid #bbf7d0', margin: '12px 0' }}>
-                  <h6 style={{ color: '#166534', fontWeight: 700, fontSize: '0.86rem', margin: '0 0 4px 0' }}>
-                    3. Derechos del Titular (Habeas Data):
-                  </h6>
-                  <p style={{ margin: 0, fontSize: '0.82rem', color: '#14532d' }}>
-                    Usted podrá en cualquier momento conocer, actualizar, rectificar o solicitar la supresión de sus datos personales notificándonos al WhatsApp <strong>+57 315 521 7625</strong> o al correo <strong>andrea.cardona.mar@outlook.com</strong>.
-                  </p>
-                </div>
-              </div>
-
-              {/* Footer del modal informativo */}
-              <div style={{
-                padding: '14px 24px',
-                borderTop: '1px solid #f1f5f9',
-                backgroundColor: '#f8fafc',
-                display: 'flex',
-                justifyContent: 'flex-end',
-                gap: '10px'
-              }}>
-                <button
-                  type="button"
-                  onClick={() => setShowHabeasModal(false)}
-                  className="btn-secondary"
-                  style={{ padding: '8px 16px', fontSize: '0.84rem' }}
-                >
-                  Cerrar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAcceptHabeasData(true);
-                    setShowHabeasModal(false);
-                    window.M?.toast({ html: 'Autorización registrada correctamente', classes: 'green rounded' });
-                  }}
-                  className="btn-primary"
-                  style={{ padding: '8px 20px', fontSize: '0.84rem' }}
-                >
-                  Autorizo y Acepto
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        <LegalDocumentModal
+          docKey={activeLegalDoc}
+          onClose={() => setActiveLegalDoc(null)}
+          acceptLabel={
+            activeLegalDoc === 'privacidad'
+              ? 'Acepto Política de Privacidad'
+              : activeLegalDoc === 'terminos' || activeLegalDoc === 'reembolso'
+                ? 'Acepto Términos y Reembolsos'
+                : 'Entendido'
+          }
+          onAccept={
+            activeLegalDoc === 'cookies'
+              ? null
+              : () => {
+                  if (activeLegalDoc === 'privacidad') {
+                    setAcceptPrivacy(true);
+                  } else {
+                    setAcceptTerms(true);
+                  }
+                  setActiveLegalDoc(null);
+                  window.M?.toast({ html: 'Autorización marcada correctamente', classes: 'green rounded' });
+                }
+          }
+        />
       </div>
     </div>
   );
