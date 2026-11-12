@@ -1,4 +1,4 @@
-import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, where, orderBy, serverTimestamp } from 'firebase/firestore';
+import { collection, getDocs, addDoc, setDoc, updateDoc, deleteDoc, doc, query, where, orderBy, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import heic2any from "heic2any";
 
@@ -209,6 +209,66 @@ export const getAllDocuments = async (collectionName) => {
   }
 };
 
+const buildPublicSlotPayload = (data, timestampField) => ({
+  date: data.date,
+  time: data.time,
+  status: data.status || 'Pendiente',
+  [timestampField]: serverTimestamp()
+});
+
+const isInactiveSlotStatus = (status) => status === 'Cancelada' || status === 'Pago Rechazado';
+
+/**
+ * Sincroniza la colección pública `horarios_ocupados` (sin datos personales)
+ * con las citas activas del calendario administrativo.
+ */
+export const syncPublicAvailabilitySlots = async (appointments = []) => {
+  try {
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+    const existingSnap = await getDocs(collection(db, 'horarios_ocupados'));
+    const existingMap = new Map(existingSnap.docs.map(d => [d.id, d.data()]));
+    const activeById = new Map();
+
+    for (const appt of appointments) {
+      if (appt?.id && appt.date && appt.time && appt.date >= todayStr && !isInactiveSlotStatus(appt.status)) {
+        activeById.set(appt.id, {
+          date: appt.date,
+          time: appt.time,
+          status: appt.status || 'Pendiente'
+        });
+      }
+    }
+
+    const batch = writeBatch(db);
+    let changes = 0;
+
+    for (const [id, slot] of activeById.entries()) {
+      const current = existingMap.get(id);
+      if (!current || current.date !== slot.date || current.time !== slot.time || current.status !== slot.status) {
+        batch.set(doc(db, 'horarios_ocupados', id), buildPublicSlotPayload(slot, 'updatedAt'));
+        changes++;
+      }
+    }
+
+    for (const [id, current] of existingMap.entries()) {
+      const matchingAppt = appointments.find(a => a.id === id);
+      const shouldRemove = !matchingAppt || isInactiveSlotStatus(matchingAppt.status) || current.date < todayStr;
+      if (shouldRemove) {
+        batch.delete(doc(db, 'horarios_ocupados', id));
+        changes++;
+      }
+    }
+
+    if (changes > 0) {
+      await batch.commit();
+    }
+  } catch (error) {
+    console.warn('No se pudo sincronizar horarios_ocupados:', error);
+  }
+};
+
 /**
  * Crea un nuevo documento en una colección
  */
@@ -220,6 +280,18 @@ export const createDocument = async (collectionName, data) => {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     };
+
+    if (collectionName === 'citas') {
+      const docRef = doc(collection(db, collectionName));
+      const batch = writeBatch(db);
+      batch.set(docRef, docData);
+      if (data.date && data.time && !isInactiveSlotStatus(data.status)) {
+        batch.set(doc(db, 'horarios_ocupados', docRef.id), buildPublicSlotPayload(data, 'createdAt'));
+      }
+      await batch.commit();
+      return { id: docRef.id, ...docData };
+    }
+
     const docRef = await addDoc(collection(db, collectionName), docData);
     return { id: docRef.id, ...docData };
   } catch (error) {
@@ -242,6 +314,16 @@ export const updateDocument = async (collectionName, documentId, data) => {
     };
     
     await updateDoc(docRef, updateData);
+
+    if (collectionName === 'citas') {
+      const slotRef = doc(db, 'horarios_ocupados', documentId);
+      if (isInactiveSlotStatus(data.status)) {
+        await deleteDoc(slotRef).catch(() => {});
+      } else if (data.date && data.time) {
+        await setDoc(slotRef, buildPublicSlotPayload(data, 'updatedAt'), { merge: true }).catch(() => {});
+      }
+    }
+
     return { id: documentId, ...updateData };
   } catch (error) {
     console.error(`Error actualizando el documento ${documentId}:`, error);
@@ -256,6 +338,9 @@ export const deleteDocument = async (collectionName, documentId) => {
   try {
     const docRef = doc(db, collectionName, documentId);
     await deleteDoc(docRef);
+    if (collectionName === 'citas') {
+      await deleteDoc(doc(db, 'horarios_ocupados', documentId)).catch(() => {});
+    }
     return true;
   } catch (error) {
     console.error(`Error eliminando el documento ${documentId}:`, error);

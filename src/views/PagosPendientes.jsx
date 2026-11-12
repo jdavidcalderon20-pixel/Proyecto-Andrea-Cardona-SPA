@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { collection, query, where, onSnapshot, doc, updateDoc, writeBatch, increment } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, updateDoc, deleteDoc, writeBatch, increment } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { CheckCircle, XCircle, Eye, AlertTriangle, Image as ImageIcon, MessageCircle, Truck, Package, Clock, RotateCcw, X } from 'lucide-react';
 import emailjs from '@emailjs/browser';
@@ -299,6 +299,13 @@ const PagosPendientes = () => {
         status: newStatus,
         verificationDate: new Date().toISOString(),
       });
+      if (pago.collectionMode === 'citas' && pago.date && pago.time) {
+        batch.set(doc(db, 'horarios_ocupados', pago.id), {
+          date: pago.date,
+          time: pago.time,
+          status: newStatus,
+        }, { merge: true });
+      }
 
       // 2. Decrement product stock (only for product orders)
       if (pago.collectionMode === 'pedidos') {
@@ -331,6 +338,9 @@ const PagosPendientes = () => {
     try {
       setProcesandoPago(pago.id);
       await updateDoc(doc(db, pago.collectionMode, pago.id), { status: 'Pago Rechazado', notes: 'Rechazado por la administradora.' });
+      if (pago.collectionMode === 'citas') {
+        await deleteDoc(doc(db, 'horarios_ocupados', pago.id)).catch(() => {});
+      }
       window.M?.toast({ html: 'Solicitud rechazada.', classes: 'green rounded' });
     } catch (err) {
       window.M?.toast({ html: 'Error al rechazar', classes: 'red rounded' });

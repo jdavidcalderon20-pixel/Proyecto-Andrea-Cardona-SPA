@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Plus, Search, Calendar as CalendarIcon, ChevronLeft, ChevronRight, Clock, User, Globe, X } from 'lucide-react';
 import { format, parseISO, addDays, subDays } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { getAllDocuments, createDocument, updateDocument, deleteDocument } from '../services/firebaseUtils';
+import { getAllDocuments, createDocument, updateDocument, deleteDocument, syncPublicAvailabilitySlots } from '../services/firebaseUtils';
 import { doc, getDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import emailjs from '@emailjs/browser';
@@ -90,6 +90,7 @@ const Appointments = () => {
       });
 
       setAppointments(cleanAppts);
+      syncPublicAvailabilitySlots(cleanAppts);
       setClients(clientsData);
       setServices(servicesData);
       // Filter out inactive staff

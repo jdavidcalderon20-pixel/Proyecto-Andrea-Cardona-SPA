@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { collection, addDoc, serverTimestamp, query, where, getDocs, doc, updateDoc } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, query, where, getDocs, doc, updateDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { uploadImage } from '../services/firebaseUtils';
 import { CheckCircle2, X, Check, Image as ImageIcon, Trash2, Plus, Minus, MessageCircle, ShieldCheck, Info, UserCheck } from 'lucide-react';
@@ -50,7 +50,25 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
   const [isReturningClient, setIsReturningClient] = useState(false);
   
   const [availableTimes, setAvailableTimes] = useState([]);
+  const [isLoadingTimes, setIsLoadingTimes] = useState(false);
   const SPA_HOURS = ["08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00"];
+
+  const getLocalDateStr = (date = new Date()) => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+
+  const timeToMins = (t) => {
+    if (!t || typeof t !== 'string') return -1;
+    const parts = t.trim().split(':');
+    if (parts.length < 2) return -1;
+    const h = parseInt(parts[0], 10);
+    const m = parseInt(parts[1], 10);
+    if (Number.isNaN(h) || Number.isNaN(m)) return -1;
+    return h * 60 + m;
+  };
 
   // Cargar datos previos de cliente recurrente desde almacenamiento local
   useEffect(() => {
@@ -89,71 +107,80 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
   };
 
   useEffect(() => {
-    if (isService && reservationDate) {
-      const fetchAvailable = async () => {
-        try {
-          const q = query(
-            collection(db, 'citas'),
-            where('date', '==', reservationDate)
-          );
-          const snap = await getDocs(q);
-          
-          // Obtenemos los servicios para saber duraciones (opcional pero recomendado para solapamientos)
-          // Para simplificar y cumplir con el pedido: si hay una cita en el panel, bloqueamos el slot.
-          const occupied = snap.docs
-            .filter(doc => doc.data().status !== 'Cancelada')
-            .map(doc => doc.data().time);
-          
-          const timeToMins = (t) => {
-            if (!t) return 0;
-            const [h, m] = t.split(':').map(Number);
-            return h * 60 + (m || 0);
-          };
+    if (!isService || !reservationDate) {
+      setAvailableTimes([]);
+      setReservationTime('');
+      setIsLoadingTimes(false);
+      return;
+    }
 
-          // Filtramos SPA_HOURS
-          let filteredTimes = SPA_HOURS.filter(h => {
-            const hMins = timeToMins(h);
-            // Bloqueo exacto y bloqueo por proximidad (si hay cita en el panel a las 10:30, bloquea 10:00 y 11:00)
-            return !occupied.some(occTime => {
-              const occMins = timeToMins(occTime);
-              return Math.abs(occMins - hMins) < 60; // Bloquea si hay menos de 60 mins de diferencia
-            });
+    let isCancelled = false;
+
+    const fetchAvailable = async () => {
+      setIsLoadingTimes(true);
+      try {
+        const q = query(
+          collection(db, 'horarios_ocupados'),
+          where('date', '==', reservationDate)
+        );
+        const snap = await getDocs(q);
+
+        const occupiedMins = snap.docs
+          .filter(d => {
+            const st = d.data().status;
+            return st !== 'Cancelada' && st !== 'Pago Rechazado';
+          })
+          .map(d => timeToMins(d.data().time))
+          .filter(mins => mins >= 0);
+
+        // Filtramos SPA_HOURS (bloqueo exacto y por proximidad < 60 mins)
+        let filteredTimes = SPA_HOURS.filter(h => {
+          const hMins = timeToMins(h);
+          return !occupiedMins.some(occMins => Math.abs(occMins - hMins) < 60);
+        });
+
+        // Filtro adicional: Si la fecha es hoy (hora local), ocultar horas pasadas
+        const today = new Date();
+        const todayStr = getLocalDateStr(today);
+
+        if (reservationDate === todayStr) {
+          const currentMins = today.getHours() * 60 + today.getMinutes();
+          filteredTimes = filteredTimes.filter(timeStr => {
+            const mins = timeToMins(timeStr);
+            // Solo mostrar si es al menos 30 minutos después de ahora
+            return mins > (currentMins + 30);
           });
+        }
 
-          // Filtro adicional: Si la fecha es hoy, ocultar horas pasadas
-          const today = new Date();
-          const todayStr = today.toLocaleDateString('en-CA'); // format YYYY-MM-DD
-          
-          if (reservationDate === todayStr) {
-            const currentMins = today.getHours() * 60 + today.getMinutes();
-            filteredTimes = filteredTimes.filter(timeStr => {
-              const mins = timeToMins(timeStr);
-              // Solo mostrar si es al menos 30 minutos después de ahora
-              return mins > (currentMins + 30);
-            });
-          }
-          
+        if (!isCancelled) {
           setAvailableTimes(filteredTimes);
           setReservationTime('');
-        } catch (error) {
-          console.error("Error fetching availability:", error);
         }
-      };
-      fetchAvailable();
-    }
+      } catch (error) {
+        console.error("Error fetching availability:", error);
+        if (!isCancelled) {
+          setAvailableTimes([]);
+          window.M?.toast({ html: 'No se pudieron consultar los horarios disponibles. Intenta de nuevo.', classes: 'red rounded' });
+        }
+      } finally {
+        if (!isCancelled) {
+          setIsLoadingTimes(false);
+        }
+      }
+    };
+
+    fetchAvailable();
+    return () => {
+      isCancelled = true;
+    };
   }, [reservationDate, isService]);
 
   const checkAvailability = async () => {
     if (!isService) return true;
-    
-    // Validar si es hoy y la hora ya pasó
+
+    // Validar si es hoy (hora local) y la hora ya pasó
     const today = new Date();
-    const todayStr = today.toLocaleDateString('en-CA');
-    const timeToMins = (t) => {
-      if (!t) return 0;
-      const [h, m] = t.split(':').map(Number);
-      return h * 60 + (m || 0);
-    };
+    const todayStr = getLocalDateStr(today);
 
     if (reservationDate === todayStr) {
       const currentMins = today.getHours() * 60 + today.getMinutes();
@@ -162,21 +189,26 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
       }
     }
 
-    const q = query(
-      collection(db, 'citas'),
-      where('date', '==', reservationDate)
-    );
-    const snap = await getDocs(q);
-    
-    const hMins = timeToMins(reservationTime);
-    const hasConflict = snap.docs.some(doc => {
-      const d = doc.data();
-      if (d.status === 'Cancelada') return false;
-      const occMins = timeToMins(d.time);
-      return Math.abs(occMins - hMins) < 60;
-    });
+    try {
+      const q = query(
+        collection(db, 'horarios_ocupados'),
+        where('date', '==', reservationDate)
+      );
+      const snap = await getDocs(q);
 
-    return !hasConflict;
+      const hMins = timeToMins(reservationTime);
+      const hasConflict = snap.docs.some(d => {
+        const data = d.data();
+        if (data.status === 'Cancelada' || data.status === 'Pago Rechazado') return false;
+        const occMins = timeToMins(data.time);
+        return occMins >= 0 && Math.abs(occMins - hMins) < 60;
+      });
+
+      return !hasConflict;
+    } catch (error) {
+      console.error("Error verifying slot availability:", error);
+      return false;
+    }
   };
 
   const handleNextStep = async (e) => {
@@ -243,7 +275,7 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
     try {
       const cleanPhone = clientPhone.trim().replace(/\D/g, '');
       const cleanEmail = clientEmail.trim().toLowerCase();
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = getLocalDateStr();
 
       // 1. Buscar si ya existe por teléfono (identificador unívoco móvil para WhatsApp)
       let existingDoc = null;
@@ -409,7 +441,20 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
       }
 
       await registerClientIfNew();
-      await addDoc(collection(db, collectionName), payload);
+      if (isService) {
+        const citaRef = doc(collection(db, 'citas'));
+        const batch = writeBatch(db);
+        batch.set(citaRef, payload);
+        batch.set(doc(db, 'horarios_ocupados', citaRef.id), {
+          date: reservationDate,
+          time: reservationTime,
+          status: payload.status,
+          createdAt: serverTimestamp(),
+        });
+        await batch.commit();
+      } else {
+        await addDoc(collection(db, collectionName), payload);
+      }
 
       if (isService) {
         // Notificación interna a Andrea para Cita
@@ -763,20 +808,28 @@ const CheckoutModal = ({ selectedItem, cartItems, setCart, onClose }) => {
                 <div className="input-group-responsive">
                   <div>
                     <label style={{ fontSize: '0.85rem', fontWeight: 600, color: '#374151', marginBottom: '5px', display: 'block' }}>Fecha</label>
-                    <input type="date" required min={new Date().toISOString().split('T')[0]} value={reservationDate} onChange={e => setReservationDate(e.target.value)}
+                    <input type="date" required min={getLocalDateStr()} value={reservationDate} onChange={e => setReservationDate(e.target.value)}
                       className="browser-default luxury-input" />
                   </div>
                   <div>
                     <label style={{ fontSize: '0.85rem', fontWeight: 600, color: '#374151', marginBottom: '5px', display: 'block' }}>Hora</label>
                     <select required value={reservationTime} onChange={e => setReservationTime(e.target.value)}
-                      className="browser-default luxury-input">
-                      <option value="">Selecciona...</option>
-                      {availableTimes.length > 0 ? (
-                        availableTimes.map((slot, idx) => (
-                          <option key={idx} value={slot}>{slot}</option>
-                        ))
-                      ) : (
-                        <option disabled>No hay horas disponibles</option>
+                      className="browser-default luxury-input" disabled={!reservationDate || isLoadingTimes}>
+                      <option value="">
+                        {!reservationDate
+                          ? 'Selecciona primero una fecha'
+                          : isLoadingTimes
+                            ? 'Cargando horas...'
+                            : 'Selecciona...'}
+                      </option>
+                      {!isLoadingTimes && reservationDate && (
+                        availableTimes.length > 0 ? (
+                          availableTimes.map((slot, idx) => (
+                            <option key={idx} value={slot}>{slot}</option>
+                          ))
+                        ) : (
+                          <option disabled>No hay horas disponibles</option>
+                        )
                       )}
                     </select>
                   </div>
