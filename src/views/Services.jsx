@@ -33,8 +33,58 @@ const Services = () => {
   const [editingId, setEditingId] = useState(null);
   const [formData, setFormData] = useState({ name: '', category: 'Facial', desc: '', detailedDescription: '', recommendations: '', price: 0, duration: '', imageUrl: '', galleryUrls: [] });
   const [imageFile, setImageFile] = useState(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState('');
   const [galleryFiles, setGalleryFiles] = useState([]);
+  const [galleryPreviewUrls, setGalleryPreviewUrls] = useState([]);
   const [isUploading, setIsUploading] = useState(false);
+
+  // Generar y limpiar URLs temporales de vista previa para archivos nuevos
+  useEffect(() => {
+    if (!imageFile) {
+      setImagePreviewUrl('');
+      return;
+    }
+    const objectUrl = URL.createObjectURL(imageFile);
+    setImagePreviewUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [imageFile]);
+
+  useEffect(() => {
+    if (galleryFiles.length === 0) {
+      setGalleryPreviewUrls([]);
+      return;
+    }
+    const urls = galleryFiles.map((file) => URL.createObjectURL(file));
+    setGalleryPreviewUrls(urls);
+    return () => {
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [galleryFiles]);
+
+  const handleGalleryFilesChange = (e) => {
+    const selected = Array.from(e.target.files || []);
+    if (selected.length > 0) {
+      setGalleryFiles((prev) => [...prev, ...selected]);
+    }
+    e.target.value = '';
+  };
+
+  const handleRemoveExistingGalleryImage = (indexToRemove) => {
+    setFormData((prev) => ({
+      ...prev,
+      galleryUrls: (prev.galleryUrls || []).filter((_, idx) => idx !== indexToRemove)
+    }));
+    window.M?.toast({ html: 'Foto quitada. Haz clic en "Guardar Servicio" para confirmar.', classes: 'orange darken-2 rounded' });
+  };
+
+  const handleRemovePendingGalleryFile = (indexToRemove) => {
+    setGalleryFiles((prev) => prev.filter((_, idx) => idx !== indexToRemove));
+  };
+
+  const handleRemoveMainImage = () => {
+    setImageFile(null);
+    setFormData((prev) => ({ ...prev, imageUrl: '' }));
+  };
 
   const loadServices = async () => {
     try {
@@ -246,7 +296,7 @@ const Services = () => {
       {/* Luxury Modal for Services */}
       {isModalOpen && (
         <div className="luxury-modal-overlay">
-          <div className="luxury-modal-container" style={{ maxWidth: '600px' }}>
+          <div className="luxury-modal-container" style={{ maxWidth: '680px' }}>
             <div className="luxury-modal-header">
               <h5 style={{ margin: 0, fontWeight: 700, color: '#0f172a' }}>
                 {editingId ? 'Editar Servicio' : 'Nuevo Servicio'}
@@ -257,7 +307,7 @@ const Services = () => {
             </div>
             
             <form onSubmit={handleSubmit}>
-              <div className="luxury-modal-body">
+              <div className="luxury-modal-body" style={{ maxHeight: '70vh', overflowY: 'auto' }}>
                 <div className="row" style={{ margin: 0 }}>
                   <div className="col s12" style={{ marginBottom: '15px' }}>
                     <label style={{ color: '#475569', fontWeight: 600, display: 'block', marginBottom: '6px' }}>Nombre del Servicio</label>
@@ -291,14 +341,26 @@ const Services = () => {
                   
                   <div className="col s12 m6" style={{ marginBottom: '15px' }}>
                      <label style={{ color: '#1e293b', fontWeight: 600, display: 'block', marginBottom: '6px' }}>Imagen Principal</label>
-                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                        <label className="modern-btn-outline" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', margin: 0, padding: '0 15px', height: '36px', color: '#1e293b', fontWeight: 600 }}>
                          <Camera size={18} /> Portada
-                         <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => setImageFile(e.target.files[0])} />
+                         <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { if (e.target.files?.[0]) setImageFile(e.target.files[0]); e.target.value = ''; }} />
                        </label>
-                       <span style={{ fontSize: '0.8rem', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                         {imageFile ? imageFile.name : formData.imageUrl ? '✓ Cargada' : 'Sin imagen'}
-                       </span>
+                       {(imagePreviewUrl || formData.imageUrl) ? (
+                         <div style={{ position: 'relative', width: '56px', height: '56px', borderRadius: '8px', overflow: 'hidden', border: '1px solid #cbd5e1', flexShrink: 0 }}>
+                           <img src={imagePreviewUrl || formData.imageUrl} alt="Portada" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                           <button
+                             type="button"
+                             onClick={handleRemoveMainImage}
+                             title="Quitar imagen principal"
+                             style={{ position: 'absolute', top: '2px', right: '2px', backgroundColor: 'rgba(239, 68, 68, 0.92)', color: 'white', border: 'none', borderRadius: '50%', width: '20px', height: '20px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                           >
+                             <X size={12} />
+                           </button>
+                         </div>
+                       ) : (
+                         <span style={{ fontSize: '0.8rem', color: '#64748b' }}>Sin imagen</span>
+                       )}
                      </div>
                   </div>
 
@@ -307,12 +369,70 @@ const Services = () => {
                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                        <label className="modern-btn-outline" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', margin: 0, padding: '0 15px', height: '36px', color: '#1e293b', fontWeight: 600 }}>
                          <Plus size={18} /> Fotos
-                         <input type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={e => setGalleryFiles(Array.from(e.target.files))} />
+                         <input type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={handleGalleryFilesChange} />
                        </label>
                        <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
-                         {galleryFiles.length > 0 ? `${galleryFiles.length} nuevas` : formData.galleryUrls?.length || 0}
+                         {(formData.galleryUrls?.length || 0)} guardada{(formData.galleryUrls?.length || 0) === 1 ? '' : 's'}
+                         {galleryFiles.length > 0 ? ` + ${galleryFiles.length} nueva${galleryFiles.length === 1 ? '' : 's'}` : ''}
                        </span>
                      </div>
+                  </div>
+
+                  {/* Vista previa y eliminación de fotos de la Galería Extra */}
+                  <div className="col s12" style={{ marginBottom: '18px' }}>
+                    <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '12px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '6px' }}>
+                        <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#334155' }}>
+                          Fotos en Galería de la Experiencia ({(formData.galleryUrls?.length || 0) + galleryPreviewUrls.length})
+                        </span>
+                        {((formData.galleryUrls?.length || 0) + galleryPreviewUrls.length > 0) && (
+                          <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                            Pulsa ✕ para eliminar una foto y guarda los cambios
+                          </span>
+                        )}
+                      </div>
+
+                      {((formData.galleryUrls?.length || 0) === 0 && galleryPreviewUrls.length === 0) ? (
+                        <p style={{ margin: '8px 0', textAlign: 'center', color: '#94a3b8', fontSize: '0.85rem' }}>
+                          No hay fotos en la galería extra de este servicio.
+                        </p>
+                      ) : (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                          {(formData.galleryUrls || []).map((url, idx) => (
+                            <div key={`saved-${idx}-${url}`} style={{ position: 'relative', width: '88px', height: '88px', borderRadius: '10px', overflow: 'hidden', border: '1px solid #cbd5e1', backgroundColor: '#e2e8f0', boxShadow: '0 2px 6px rgba(0,0,0,0.06)' }}>
+                              <img src={url} alt={`Galería ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveExistingGalleryImage(idx)}
+                                title="Eliminar foto de la galería"
+                                aria-label={`Eliminar foto ${idx + 1} de la galería`}
+                                style={{ position: 'absolute', top: '4px', right: '4px', backgroundColor: 'rgba(239, 68, 68, 0.95)', color: 'white', border: 'none', borderRadius: '50%', width: '24px', height: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0, boxShadow: '0 2px 6px rgba(0,0,0,0.25)' }}
+                              >
+                                <X size={14} />
+                              </button>
+                            </div>
+                          ))}
+
+                          {galleryPreviewUrls.map((previewUrl, idx) => (
+                            <div key={`pending-${idx}`} style={{ position: 'relative', width: '88px', height: '88px', borderRadius: '10px', overflow: 'hidden', border: '2px solid #10b981', backgroundColor: '#e2e8f0', boxShadow: '0 2px 6px rgba(0,0,0,0.06)' }}>
+                              <img src={previewUrl} alt={`Nueva foto ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                              <span style={{ position: 'absolute', bottom: '3px', left: '4px', backgroundColor: 'rgba(16, 185, 129, 0.92)', color: 'white', fontSize: '0.65rem', fontWeight: 700, padding: '1px 5px', borderRadius: '4px' }}>
+                                Nueva
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleRemovePendingGalleryFile(idx)}
+                                title="Descartar foto nueva"
+                                aria-label={`Descartar foto nueva ${idx + 1}`}
+                                style={{ position: 'absolute', top: '4px', right: '4px', backgroundColor: 'rgba(239, 68, 68, 0.95)', color: 'white', border: 'none', borderRadius: '50%', width: '24px', height: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0, boxShadow: '0 2px 6px rgba(0,0,0,0.25)' }}
+                              >
+                                <X size={14} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   <div className="col s12" style={{ marginBottom: '15px' }}>

@@ -28,24 +28,36 @@ function Login() {
       await signInWithEmailAndPassword(auth, email, password);
       navigate('/dashboard');
     } catch (err) {
-      switch (err.code) {
-        case 'auth/invalid-credential':
-        case 'auth/user-not-found':
-        case 'auth/wrong-password':
-          setError('Credenciales incorrectas. Verifica tu correo y contraseña.');
-          break;
-        case 'auth/invalid-email':
-          setError('El formato del correo electrónico no es válido.');
-          break;
-        case 'auth/network-request-failed':
-        case 'auth/internal-error':
-          setError('Error de conexión o permisos. Si usas Chrome/Safari en iPhone, revisa que no estés bloqueando cookies ni en modo incógnito.');
-          break;
-        case 'auth/too-many-requests':
-          setError('Demasiados intentos fallidos. Por seguridad, intenta más tarde.');
-          break;
-        default:
-          setError('No se pudo iniciar sesión. Verifica tus credenciales.');
+      console.error('Error de Firebase Auth:', err.code, err.message);
+      if (err.code?.includes('requests-from-referer')) {
+        setError('Acceso bloqueado desde localhost por restricción de la API Key de Firebase en Google Cloud Console (agrega http://localhost:5173/* a los referrers permitidos).');
+      } else {
+        switch (err.code) {
+          case 'auth/invalid-credential':
+          case 'auth/user-not-found':
+          case 'auth/wrong-password':
+            setError('Credenciales incorrectas. Verifica tu correo y contraseña.');
+            break;
+          case 'auth/invalid-email':
+            setError('El formato del correo electrónico no es válido.');
+            break;
+          case 'auth/api-key-not-valid':
+          case 'auth/api-key-not-valid.-please-pass-a-valid-api-key.':
+            setError('La API Key de Firebase en tu archivo .env local no es válida o fue rotada.');
+            break;
+          case 'auth/unauthorized-domain':
+            setError('Este dominio local no está autorizado en Firebase Authentication → Settings → Authorized domains.');
+            break;
+          case 'auth/network-request-failed':
+          case 'auth/internal-error':
+            setError('Error de conexión o permisos. Si usas Chrome/Safari en iPhone, revisa que no estés bloqueando cookies ni en modo incógnito.');
+            break;
+          case 'auth/too-many-requests':
+            setError('Demasiados intentos fallidos. Por seguridad, intenta más tarde.');
+            break;
+          default:
+            setError(`No se pudo iniciar sesión (${err.code || 'error desconocido'}). Verifica tus credenciales.`);
+        }
       }
     } finally {
       setLoading(false);
